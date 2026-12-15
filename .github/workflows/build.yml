@@ -1,0 +1,62 @@
+name: Unzip dan Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip proyek
+        run: |
+          mkdir -p .unzipped
+          COUNT=0
+          while IFS= read -r z; do
+            echo "Unzip: $z"
+            unzip -o -q "$z" -d .unzipped
+            COUNT=$((COUNT+1))
+          done < <(find . -maxdepth 3 -name '*.zip' -not -path './.unzipped/*' -not -path './.git/*')
+          echo "Jumlah zip di-unzip: $COUNT"
+          if [ -f settings.gradle.kts ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          else
+            F=$(find .unzipped -name settings.gradle.kts | head -n1)
+            if [ -z "$F" ]; then
+              echo "Proyek tidak ditemukan. Upload YannAsisten.zip ke repo."
+              exit 1
+            fi
+            echo "PROJECT_DIR=$(dirname "$F")" >> "$GITHUB_ENV"
+          fi
+          echo "Proyek ada di: $(grep PROJECT_DIR "$GITHUB_ENV")"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yann-Asisten-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+
+      - name: Rilis APK
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Yann Asisten build ${{ github.run_number }}
+          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
